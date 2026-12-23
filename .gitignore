@@ -1,0 +1,4 @@
+/target
+*.exe
+einstellungen.txt
+.claude/
