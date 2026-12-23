@@ -49,8 +49,9 @@ Windows warnt beim ersten Start möglicherweise, weil die EXE nicht signiert ist
 
 <img src="bilder/menue.png" alt="Menü des Programms">
 
-- **Strg+Alt+H** schaltet die Abdeckung an und aus. Unter „Tastenkombi …“ lässt sich das ändern.
+- **Strg+Alt+H** schaltet die Abdeckung an und aus. Unter „Einstellungen“ lässt sich das ändern.
 - **Tabs verdecken** deckt zusätzlich die Tab-Leiste ab.
+- **Einstellungen**: Tastenkombi, Start mit Windows (anfangs aus) und Sprache (Deutsch oder Englisch).
 - Lila-blaues Symbol = an, graues Symbol mit rotem Zeichen = aus.
 
 ### Browser
@@ -100,7 +101,7 @@ The bar sits inside the browser window itself. It moves along with it and stays 
 
 ![The address bar is hidden behind a frosted bar](bilder/nachher.png)
 
-With **Tabs verdecken** (cover tabs):
+With **Cover tabs**:
 
 ![Tabs and address bar are covered](bilder/tabs.png)
 
@@ -114,12 +115,14 @@ Windows may show a warning on first launch because the EXE is not signed. If you
 
 ### Usage
 
-The menu is in German:
+<img src="bilder/menu-en.png" alt="The program's menu">
 
-- **Abdeckung** (cover) turns the bar on and off, and so does **Ctrl+Alt+H**.
-- **Tabs verdecken** also covers the tab strip.
-- **Tastenkombi …** lets you choose a different shortcut.
-- **Beenden** quits the program.
+The program starts in German on a German Windows and in English everywhere else. You can switch under **Settings** (**Einstellungen** in German).
+
+- **Cover** turns the bar on and off, and so does **Ctrl+Alt+H**.
+- **Cover tabs** also covers the tab strip.
+- **Settings**: choose a different shortcut, start with Windows (off by default) and switch the language.
+- **Quit** closes the program.
 - Purple-blue icon = on, grey icon with a red sign = off.
 
 ### Browsers

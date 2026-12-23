@@ -5,12 +5,15 @@
 //! Das Muster entsteht aus Zufallszahlen, es enthält nichts vom echten Bildschirminhalt.
 #![windows_subsystem = "windows"]
 
+mod autostart;
 mod hotkey;
 mod icon;
 mod inner;
+mod lang;
 mod scan;
 mod uia;
 
+use lang::t;
 use scan::Scanner;
 use std::cell::RefCell;
 use std::ptr::null_mut;
@@ -25,7 +28,7 @@ use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
 use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{PCSTR, PCWSTR, w};
+use windows::core::{HSTRING, PCSTR, PCWSTR, w};
 
 const WM_TRAY: u32 = WM_APP + 1;
 const WM_UPDATE: u32 = WM_APP + 2;
@@ -34,6 +37,9 @@ const ID_TABS: usize = 2;
 const ID_QUIT: usize = 3;
 const ID_KEY: usize = 6;
 const ID_ABOUT: usize = 7;
+const ID_AUTOSTART: usize = 8;
+const ID_GERMAN: usize = 9;
+const ID_ENGLISH: usize = 10;
 const VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION_MAJOR"), ".", env!("CARGO_PKG_VERSION_MINOR"));
 
 struct App {
@@ -164,8 +170,8 @@ impl App {
         let yn = |b: bool| if b { "ja" } else { "nein" };
         let s = &self.scanner;
         let text = format!(
-            "tabs_verdecken={}\r\ntaste={},{}\r\n",
-            yn(s.cover_tabs), self.key.0, self.key.1
+            "tabs_verdecken={}\r\ntaste={},{}\r\nsprache={}\r\n",
+            yn(s.cover_tabs), self.key.0, self.key.1, t("de", "en")
         );
         let [near, own] = settings_files();
         if std::fs::write(near, &text).is_ok() {
@@ -260,13 +266,13 @@ impl App {
     }
 
     /// Kurzer Hinweis neben der Uhr
-    fn warn(&self, text: &str) {
+    fn warn(&self, title: &str, text: &str) {
         let mut d = NOTIFYICONDATAW { cbSize: size_of::<NOTIFYICONDATAW>() as u32, hWnd: self.tray, uID: 1, uFlags: NIF_INFO, dwInfoFlags: NIIF_WARNING, ..Default::default() };
         let put = |to: &mut [u16], t: &str| {
             let n = to.len() - 1;
             to[..n].iter_mut().zip(t.encode_utf16()).for_each(|(a, b)| *a = b);
         };
-        put(&mut d.szInfoTitle, "Tastenkombination geht nicht");
+        put(&mut d.szInfoTitle, title);
         put(&mut d.szInfo, text);
         unsafe {
             let _ = Shell_NotifyIconW(NIM_MODIFY, &d);
@@ -286,7 +292,7 @@ impl App {
             hIcon: make_icon(self.on),
             ..Default::default()
         };
-        let tip = if self.on { "Browser Streamer Mode: AN" } else { "Browser Streamer Mode: AUS – Adressen sichtbar!" };
+        let tip = if self.on { t("Browser Streamer Mode: AN", "Browser Streamer Mode: ON") } else { t("Browser Streamer Mode: AUS – Adressen sichtbar!", "Browser Streamer Mode: OFF – addresses visible!") };
         for (a, b) in d.szTip.iter_mut().zip(tip.encode_utf16()) {
             *a = b;
         }
@@ -313,6 +319,7 @@ fn make_icon(on: bool) -> HICON {
 }
 
 static MENU: AtomicIsize = AtomicIsize::new(0);
+static SUBMENU: AtomicIsize = AtomicIsize::new(0);
 static ABOUT_CLICKED: AtomicBool = AtomicBool::new(false);
 
 /// Die unterste Menüzeile ist grau, und graue Zeilen nehmen keine Klicks an: hier wird der Klick abgefangen.
@@ -321,7 +328,10 @@ unsafe extern "system" fn menu_filter(code: i32, wp: WPARAM, lp: LPARAM) -> LRES
         if code == MSGF_MENU as i32 {
             let msg = &*(lp.0 as *const MSG);
             let m = HMENU(MENU.load(Ordering::Relaxed) as _);
-            if msg.message == WM_LBUTTONUP && MenuItemFromPoint(None, m, msg.pt) == GetMenuItemCount(Some(m)) - 1 {
+            if msg.message == WM_LBUTTONUP
+                && MenuItemFromPoint(None, m, msg.pt) == GetMenuItemCount(Some(m)) - 1
+                && MenuItemFromPoint(None, HMENU(SUBMENU.load(Ordering::Relaxed) as _), msg.pt) < 0
+            {
                 ABOUT_CLICKED.store(true, Ordering::Relaxed);
                 let _ = EndMenu();
                 return LRESULT(1);
@@ -336,20 +346,30 @@ fn menu(h: HWND) {
     theme_menu();
     let check = |b: bool| if b { MF_STRING | MF_CHECKED } else { MF_STRING };
     let cmd = unsafe {
-        let Ok(m) = CreatePopupMenu() else { return };
-        let label = if key.1 == 0 { "Abdeckung".to_string() } else { format!("Abdeckung\t{}", hotkey::name(key)) };
-        let _ = AppendMenuW(m, check(on), ID_ON, &windows::core::HSTRING::from(label));
-        let _ = AppendMenuW(m, check(tabs), ID_TABS, w!("Tabs verdecken"));
+        let (Ok(m), Ok(sub)) = (CreatePopupMenu(), CreatePopupMenu()) else { return };
+        let text = |de: &'static str, en: &'static str| HSTRING::from(t(de, en));
+        let name = t("Abdeckung", "Cover");
+        let label = if key.1 == 0 { name.to_string() } else { format!("{name}\t{}", hotkey::name(key)) };
+        let _ = AppendMenuW(m, check(on), ID_ON, &HSTRING::from(label));
+        let _ = AppendMenuW(m, check(tabs), ID_TABS, &text("Tabs verdecken", "Cover tabs"));
         let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
-        let label = if key_ok { w!("Tastenkombi …") } else { w!("Tastenkombi … (schon belegt!)") };
-        let _ = AppendMenuW(m, MF_STRING, ID_KEY, label);
-        let _ = AppendMenuW(m, MF_STRING, ID_QUIT, w!("Beenden"));
+        let label = if key_ok { text("Tastenkombi …", "Shortcut …") } else { text("Tastenkombi … (schon belegt!)", "Shortcut … (already in use!)") };
+        let _ = AppendMenuW(sub, MF_STRING, ID_KEY, &label);
+        let _ = AppendMenuW(sub, check(autostart::enabled()), ID_AUTOSTART, &text("Mit Windows starten", "Start with Windows"));
+        let _ = AppendMenuW(sub, MF_SEPARATOR, 0, None);
+        let _ = AppendMenuW(sub, MF_STRING, ID_GERMAN, w!("Deutsch"));
+        let _ = AppendMenuW(sub, MF_STRING, ID_ENGLISH, w!("English"));
+        let now = if lang::english() { ID_ENGLISH } else { ID_GERMAN };
+        let _ = CheckMenuRadioItem(sub, ID_GERMAN as u32, ID_ENGLISH as u32, now as u32, MF_BYCOMMAND.0);
+        let _ = AppendMenuW(m, MF_POPUP, sub.0 as usize, &text("Einstellungen", "Settings"));
+        let _ = AppendMenuW(m, MF_STRING, ID_QUIT, &text("Beenden", "Quit"));
         let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
-        let _ = AppendMenuW(m, MF_STRING | MF_GRAYED, ID_ABOUT, &windows::core::HSTRING::from(format!("© BlushTTV\t{VERSION}")));
+        let _ = AppendMenuW(m, MF_STRING | MF_GRAYED, ID_ABOUT, &HSTRING::from(format!("© BlushTTV\t{VERSION}")));
         let mut p = POINT::default();
         let _ = GetCursorPos(&mut p);
         let _ = SetForegroundWindow(h);
         MENU.store(m.0 as isize, Ordering::Relaxed);
+        SUBMENU.store(sub.0 as isize, Ordering::Relaxed);
         ABOUT_CLICKED.store(false, Ordering::Relaxed);
         let hook = SetWindowsHookExW(WH_MSGFILTER, Some(menu_filter), None, GetCurrentThreadId());
         let c = TrackPopupMenu(m, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, p.x, p.y, None, h, None);
@@ -396,6 +416,24 @@ fn command(h: HWND, id: usize) {
                     hotkey::pause(h);
                 }
             }
+        }
+        ID_AUTOSTART => {
+            if !autostart::set(!autostart::enabled()) {
+                with(|a| {
+                    a.warn(
+                        t("Autostart geht nicht", "Autostart failed"),
+                        t("Windows hat die Änderung nicht zugelassen.", "Windows did not allow this change."),
+                    )
+                });
+            }
+        }
+        ID_GERMAN | ID_ENGLISH => {
+            hotkey::close();
+            lang::set_english(id == ID_ENGLISH);
+            with(|a| {
+                a.save();
+                a.tray_icon(NIM_MODIFY);
+            });
         }
         ID_ABOUT => unsafe {
             ShellExecuteW(None, w!("open"), w!("https://github.com/BlushTTV"), None, None, SW_SHOWNORMAL);
@@ -450,7 +488,11 @@ extern "system" fn tray_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT
             if done == Some(true) {
                 hotkey::close();
             } else {
-                hotkey::set_hint(format!("{} ist schon von einem anderen Programm belegt. Bitte eine andere drücken.", hotkey::name(new)));
+                hotkey::set_hint(format!(
+                    "{} {}",
+                    hotkey::name(new),
+                    t("ist schon von einem anderen Programm belegt. Bitte eine andere drücken.", "is already used by another program. Please press another one.")
+                ));
             }
         }
         hotkey::WM_CLOSED => {
@@ -536,9 +578,12 @@ unsafe extern "system" fn on_event(_: HWINEVENTHOOK, ev: u32, h: HWND, obj: i32,
 fn main() -> windows::core::Result<()> {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let settings = load_settings();
+        let set = |s: &str| settings.iter().any(|l| l == s);
+        lang::set_english(set("sprache=en") || (!set("sprache=de") && lang::windows_is_english()));
         let _mutex = CreateMutexW(None, true, w!("Local\\BrowserStreamerMode"))?;
         if GetLastError() == ERROR_ALREADY_EXISTS {
-            MessageBoxW(None, w!("Browser Streamer Mode läuft bereits. Sein Symbol ist neben der Uhr."), w!("Browser Streamer Mode"), MB_OK | MB_ICONINFORMATION);
+            MessageBoxW(None, &HSTRING::from(t("Browser Streamer Mode läuft bereits. Sein Symbol ist neben der Uhr.", "Browser Streamer Mode is already running. Its icon is next to the clock.")), w!("Browser Streamer Mode"), MB_OK | MB_ICONINFORMATION);
             return Ok(());
         }
         let inst: HINSTANCE = GetModuleHandleW(None)?.into();
@@ -557,8 +602,8 @@ fn main() -> windows::core::Result<()> {
         )?;
         let tray = CreateWindowExW(WS_EX_TOOLWINDOW, w!("BrowserStreamerModeTray"), w!("Browser Streamer Mode"), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst), None)?;
 
-        let settings = load_settings();
-        let tabs = settings.iter().any(|l| l == "tabs_verdecken=ja");
+        autostart::refresh();
+        let tabs = set("tabs_verdecken=ja");
         let key = settings
             .iter()
             .find_map(|l| l.strip_prefix("taste=")?.split_once(','))
@@ -591,7 +636,14 @@ fn main() -> windows::core::Result<()> {
         app.update();
         app.tray_icon(NIM_ADD);
         if !app.key_ok {
-            app.warn(&format!("{} ist schon von einem anderen Programm belegt. Über das Menü kannst du eine andere festlegen.", hotkey::name(key)));
+            app.warn(
+                t("Tastenkombination geht nicht", "Shortcut not available"),
+                &format!(
+                    "{} {}",
+                    hotkey::name(key),
+                    t("ist schon von einem anderen Programm belegt. Über das Menü kannst du eine andere festlegen.", "is already used by another program. You can choose another one in the menu.")
+                ),
+            );
         }
         APP.with(|a| *a.borrow_mut() = Some(app));
 

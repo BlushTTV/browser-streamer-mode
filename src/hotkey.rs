@@ -1,12 +1,13 @@
 //! Tastenkombination zum An- und Ausschalten: kleines Fenster zum Festlegen und die Anmeldung bei Windows.
 
+use crate::lang::t;
 use std::sync::Mutex;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::w;
+use windows::core::{HSTRING, w};
 
 /// Umschalttasten (MOD_...) und Taste; Taste 0 = keine Kombination
 pub type Key = (u32, u32);
@@ -27,10 +28,10 @@ pub fn register(h: HWND, k: Key) -> bool {
 
 pub fn name(k: Key) -> String {
     if k.1 == 0 {
-        return "keine".into();
+        return t("keine", "none").into();
     }
     let mut s = String::new();
-    for (m, n) in [(MOD_CONTROL, "Strg+"), (MOD_ALT, "Alt+"), (MOD_SHIFT, "Umschalt+"), (MOD_WIN, "Win+")] {
+    for (m, n) in [(MOD_CONTROL, t("Strg+", "Ctrl+")), (MOD_ALT, "Alt+"), (MOD_SHIFT, t("Umschalt+", "Shift+")), (MOD_WIN, "Win+")] {
         if k.0 & m.0 != 0 {
             s += n;
         }
@@ -41,7 +42,7 @@ pub fn name(k: Key) -> String {
         scan |= 1 << 24; // Pfeile, Bild auf/ab, Entf ...
     }
     let n = unsafe { GetKeyNameTextW(scan as i32, &mut b) };
-    s + &if n > 0 { String::from_utf16_lossy(&b[..n as usize]) } else { format!("Taste {}", k.1) }
+    s + &if n > 0 { String::from_utf16_lossy(&b[..n as usize]) } else { format!("{} {}", t("Taste", "Key"), k.1) }
 }
 
 /// Warum diese Kombination nicht geht (None: alles gut).
@@ -51,16 +52,19 @@ pub fn problem(k: Key) -> Option<&'static str> {
         return None;
     }
     if vk == VK_F12.0 as u32 || (mods == MOD_ALT.0 && vk == VK_F4.0 as u32) {
-        return Some("Diese Kombination braucht Windows selbst. Bitte eine andere drücken.");
+        return Some(t("Diese Kombination braucht Windows selbst. Bitte eine andere drücken.", "Windows needs this shortcut itself. Please press another one."));
     }
     if (0x70..=0x87).contains(&vk) {
         return None;
     }
     if mods & !MOD_SHIFT.0 == 0 {
-        return Some("Bitte mit Strg, Alt oder Win zusammen drücken (oder eine F-Taste).");
+        return Some(t("Bitte mit Strg, Alt oder Win zusammen drücken (oder eine F-Taste).", "Please combine it with Ctrl, Alt or Win (or use an F key)."));
     }
     if mods == MOD_CONTROL.0 {
-        return Some("Nur Strg brauchen viele Programme selbst (z. B. Kopieren). Bitte Alt oder Umschalt dazunehmen.");
+        return Some(t(
+            "Nur Strg brauchen viele Programme selbst (z. B. Kopieren). Bitte Alt oder Umschalt dazunehmen.",
+            "Many programs use Ctrl on its own (e.g. copy). Please add Alt or Shift.",
+        ));
     }
     // Strg+Alt ist dasselbe wie AltGr: damit werden Zeichen wie @ und € getippt
     if mods & !MOD_SHIFT.0 == MOD_CONTROL.0 | MOD_ALT.0 {
@@ -74,7 +78,7 @@ pub fn problem(k: Key) -> Option<&'static str> {
         // 4 = Tastaturzustand nicht verändern
         let n = unsafe { ToUnicodeEx(vk, MapVirtualKeyW(vk, MAPVK_VK_TO_VSC), &keys, &mut b, 4, Some(GetKeyboardLayout(0))) };
         if n != 0 && b[0] >= 0x20 {
-            return Some("Damit tippst du ein Zeichen (AltGr). Bitte eine andere drücken.");
+            return Some(t("Damit tippst du ein Zeichen (AltGr). Bitte eine andere drücken.", "This types a character (AltGr). Please press another one."));
         }
     }
     None
@@ -145,7 +149,10 @@ extern "system" fn proc_(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 let old = SelectObject(dc, font.into());
                 SetBkMode(dc, TRANSPARENT);
                 let mut t: Vec<u16> = HINT.lock().unwrap().encode_utf16().collect();
-                let text = "Drücke jetzt die gewünschte Tastenkombination.\n\nEntf = keine Kombination     Esc = abbrechen\n\n";
+                let text = crate::lang::t(
+                    "Drücke jetzt die gewünschte Tastenkombination.\n\nEntf = keine Kombination     Esc = abbrechen\n\n",
+                    "Press the shortcut you want to use.\n\nDel = no shortcut     Esc = cancel\n\n",
+                );
                 let mut all: Vec<u16> = text.encode_utf16().collect();
                 all.append(&mut t);
                 let mut tr = RECT { left: 16 * s / 96, top: 18 * s / 96, right: r.right - 16 * s / 96, bottom: r.bottom };
@@ -183,11 +190,11 @@ pub fn open(target: HWND, inst: HINSTANCE, icon: HICON, current: Key) {
             ..Default::default()
         };
         RegisterClassW(&class);
-        *HINT.lock().unwrap() = format!("Zurzeit: {}", name(current));
+        *HINT.lock().unwrap() = format!("{}: {}", t("Zurzeit", "Current"), name(current));
         let s = GetDpiForSystem() as i32;
         let (cx, cy) = (440 * s / 96, 190 * s / 96);
         let (x, y) = ((GetSystemMetrics(SM_CXSCREEN) - cx) / 2, (GetSystemMetrics(SM_CYSCREEN) - cy) / 2);
-        if let Ok(h) = CreateWindowExW(WS_EX_TOPMOST, class.lpszClassName, w!("Browser Streamer Mode: Tastenkombination"), WS_POPUP | WS_CAPTION | WS_SYSMENU, x, y, cx, cy, None, None, Some(inst), None) {
+        if let Ok(h) = CreateWindowExW(WS_EX_TOPMOST, class.lpszClassName, &HSTRING::from(format!("Browser Streamer Mode: {}", t("Tastenkombination", "Shortcut"))), WS_POPUP | WS_CAPTION | WS_SYSMENU, x, y, cx, cy, None, None, Some(inst), None) {
             *TARGET.lock().unwrap() = (target.0 as isize, h.0 as isize);
             let _ = ShowWindow(h, SW_SHOW);
             let _ = SetForegroundWindow(h);
