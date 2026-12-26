@@ -747,7 +747,12 @@ impl Scanner {
                 if !IsWindow(Some(hw)).as_bool() || (!all && one.is_none()) || inner::active(hw) {
                     continue;
                 }
-                if let Some(m) = mains.iter().find(|m| m.0 == hw) {
+                let main = mains.iter().find(|m| m.0 == hw);
+                // Vollbild ohne Leiste: ein Klick ins Bild darf keinen Balken hervorholen
+                if main.is_some_and(|m| m.2 <= m.1.top) {
+                    continue;
+                }
+                if let Some(m) = main {
                     let s = monitor_of(&m.1).1;
                     let (y0, y1) = self.rows();
                     let r = RECT { top: m.1.top + (y0 * s) as i32, bottom: m.2.min(m.1.top + (y1 * s) as i32), ..m.1 };
